@@ -1,0 +1,11 @@
+$ bun run scripts/eval.ts
+NDR rescue eval: 300/300 passed (100%)
+  address_update   55/55
+  close_politely   20/20
+  no_promise       17/17
+  no_reply         21/21
+  opt_out          15/15
+  prepaid          31/31
+  reattempt        97/97
+  redirect         18/18
+  rto              26/26

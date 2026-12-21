@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dellivery NDR Rescue</title>
+  <meta name="description" content="Multilingual chat agent for failed COD deliveries: re-attempts, address fixes, prepaid switch, RTO and TMS write-back.">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body class="landing-body">
+  <header class="landing-nav">
+    <a class="brandline" href="/">
+      <span class="logo">D</span>
+      <div><strong>Dellivery</strong><span class="topbar-sub">NDR Rescue</span></div>
+    </a>
+    <nav class="landing-links">
+      <a href="#try">Try a chat</a>
+      <a href="#how">How it works</a>
+      <a class="btn primary small" href="/ops">Ops console</a>
+    </nav>
+  </header>
+
+  <main class="landing-main">
+    <section class="hero">
+      <span class="pill">Pilot build · English · Hinglish · हिंदी · தமிழ்</span>
+      <h1>Rescue failed deliveries on chat.</h1>
+      <p class="hero-text">Customers with a failed cash-on-delivery attempt get one WhatsApp-style message in their language. The agent books a new slot, checks a corrected address with the TMS, switches the order to prepaid, or confirms a return — then writes the outcome back with an idempotency key and a full timeline.</p>
+      <div class="hero-actions">
+        <a class="btn primary" href="/ops">Open ops console</a>
+        <a class="btn" href="#try">Try customer chat</a>
+      </div>
+      <div class="hero-stats">
+        <div><strong>300/300</strong><span>sample conversations resolved correctly</span></div>
+        <div><strong>0</strong><span>double reschedules with stable idempotency keys</span></div>
+        <div><strong>4</strong><span>languages, reviewed templates only</span></div>
+      </div>
+    </section>
+
+    <section id="try" class="landing-section">
+      <div class="section-head">
+        <h2>Try the customer chat</h2>
+        <p>Each link opens a live demo conversation on the demo tenant. The local TMS stand-in applies the same rules: 3-day window, no Sundays, morning / afternoon / evening, pincode check before an address write.</p>
+      </div>
+      <div id="demoLinks" class="lang-grid">
+        <div class="card muted">Loading demo chats…</div>
+      </div>
+    </section>
+
+    <section id="how" class="landing-section">
+      <div class="section-head">
+        <h2>What the agent handles</h2>
+        <p>Every write is read back for a YES before it reaches the TMS. Nothing is improvised.</p>
+      </div>
+      <div class="feature-grid">
+        <div class="card feature"><span class="feature-ico">↻</span><h3>Re-attempt</h3><p>Today to 3 days ahead, no Sundays, morning / afternoon / evening. Sunday requests shift to Monday with a short note in the same message.</p></div>
+        <div class="card feature"><span class="feature-ico">⌂</span><h3>Address fix</h3><p>Collects the full address and landmark, then checks the 6-digit pincode with the TMS before the write. Wrong pincodes are rejected and the rest of the address is kept.</p></div>
+        <div class="card feature"><span class="feature-ico">₹</span><h3>Switch to prepaid</h3><p>Removes cash on delivery and sends a payment link after the customer confirms.</p></div>
+        <div class="card feature"><span class="feature-ico">↩</span><h3>Return to origin</h3><p>Confirms once, then writes the RTO with the reason so the shipment is not attempted again.</p></div>
+        <div class="card feature"><span class="feature-ico">⏱</span><h3>One reminder, then desk</h3><p>Silent customers get one reminder. If they are still silent, the chat goes to the NDR desk for a human takeover.</p></div>
+        <div class="card feature"><span class="feature-ico">⛔</span><h3>STOP opt-out</h3><p>STOP in any language writes the opt-out to the TMS and ends the conversation. Nothing is sent after it, even by the desk.</p></div>
+      </div>
+    </section>
+
+    <section class="landing-section">
+      <div class="split">
+        <div class="card">
+          <h2>Built for a fragile TMS</h2>
+          <ul class="check-list">
+            <li>Rate limiter below 30 calls/min, retries with exponential backoff and jitter, <code>Retry-After</code> honoured.</li>
+            <li>One stable idempotency key per AWB and action: <code>rescue:{awb}:{type}</code>. A lost 500 response replays the first write instead of booking twice.</li>
+            <li>Pagination over the NDR feed plus webhooks, so a dropped event is caught by the poller.</li>
+            <li>Per-shipment timeline: intent, pincode check, pending proposal, write attempts, replay, outcome.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h2>Safety by construction</h2>
+          <ul class="check-list">
+            <li>Replies come from reviewed templates in four languages. Refunds, discounts and free delivery get a fixed “cannot offer” reply.</li>
+            <li>Phone, email and customer name are masked in logs; the console never shows a TMS API key.</li>
+            <li>Abusive messages close the chat politely with a support contact and no write-back.</li>
+            <li>Ops takeover pauses the agent; handing back returns control with a timeline event.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="landing-section">
+      <div class="card eval-card">
+        <h2>Eval hooks</h2>
+        <p>With <code>EVAL_MODE</code> enabled, the worker exposes the two test hooks and plays the customer against a real TMS sandbox:</p>
+        <pre><code>POST /api/eval/conversations
+  {"awb": "DLV...", "tms_api_key": "..."}
+  → {"conversation_id": "...", "messages": [{"text": "..."}]}
+
+POST /api/eval/conversations/{id}/messages
+  {"text": "..."}
+  → {"messages": [{"text": "..."}], "status": "...", "outcome": {...}}</code></pre>
+        <p class="muted">Use the ops console with key <code>ops-demo</code> by default. Set <code>OPS_KEY</code> to change it.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="landing-foot">
+    <span>Dellivery NDR Rescue · pilot build</span>
+    <span><a href="/ops">Ops console</a> · <a href="/health">Health</a></span>
+  </footer>
+
+  <script src="/index.js"></script>
+</body>
+</html>

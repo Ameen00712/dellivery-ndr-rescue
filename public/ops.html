@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NDR desk console · Dellivery</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body class="ops-body">
+  <div id="gate" class="gate" hidden>
+    <form id="gateForm" class="gate-card">
+      <div class="brandline">
+        <span class="logo">D</span>
+        <div><strong>Dellivery NDR Rescue</strong><span class="topbar-sub">NDR desk console</span></div>
+      </div>
+      <h1>Enter the ops key</h1>
+      <p>View conversations, take over a chat, send a reminder and watch the per-shipment timeline. The demo key is <code>ops-demo</code>.</p>
+      <input id="gateKey" type="password" placeholder="Ops key" autocomplete="current-password" aria-label="Ops key">
+      <button class="btn primary" type="submit">Open console</button>
+      <p id="gateErr" class="gate-err" hidden></p>
+    </form>
+  </div>
+
+  <div id="app" class="ops-app" hidden>
+    <header class="topbar">
+      <div class="brandline">
+        <span class="logo">D</span>
+        <div><strong>Dellivery NDR Rescue</strong><span class="topbar-sub">NDR desk console</span></div>
+      </div>
+      <div class="topbar-actions">
+        <button class="btn" id="btnRefresh" type="button">Refresh</button>
+        <button class="btn" id="btnReminders" type="button">Run reminders</button>
+        <button class="btn" id="btnPoll" type="button">Poll TMS</button>
+        <button class="btn" id="btnNewDemo" type="button">New demo chat</button>
+        <button class="btn ghost" id="btnKey" type="button">Change key</button>
+      </div>
+    </header>
+
+    <section class="metrics-wrap">
+      <div id="metrics" class="metrics-grid"></div>
+      <div id="breakdowns" class="breakdowns"></div>
+    </section>
+
+    <main class="ops-main">
+      <aside class="sidebar">
+        <div class="filters">
+          <input id="f-q" type="search" placeholder="Search AWB, brand, message…" aria-label="Search conversations">
+          <div class="filter-row">
+            <select id="f-status" aria-label="Filter by status"></select>
+            <select id="f-reason" aria-label="Filter by reason"></select>
+          </div>
+          <div class="filter-row">
+            <select id="f-language" aria-label="Filter by language"></select>
+            <select id="f-brand" aria-label="Filter by brand"></select>
+          </div>
+        </div>
+        <div id="list" class="conv-list"></div>
+      </aside>
+
+      <section id="detail" class="detail">
+        <div class="empty">Select a conversation to view the chat, timeline and takeover controls.</div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="newDemoDialog" class="dialog">
+    <form id="newDemoForm">
+      <h2>New demo conversation</h2>
+      <p class="muted">Starts an NDR on the demo tenant with the local TMS stand-in.</p>
+      <label>Reason<select id="nd-reason"></select></label>
+      <label>Language<select id="nd-lang"></select></label>
+      <label>Brand<select id="nd-brand"></select></label>
+      <div class="dialog-actions">
+        <button class="btn" type="button" id="nd-cancel">Cancel</button>
+        <button class="btn primary" type="submit">Create &amp; open chat</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="/ops.js"></script>
+</body>
+</html>

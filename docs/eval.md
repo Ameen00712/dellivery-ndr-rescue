@@ -1,0 +1,38 @@
+# Eval: 300 sample conversations
+
+Run: `bun run eval` (reads `eval/sample_conversations.jsonl`, writes `eval/out/latest.json` and `eval/out.txt`).
+
+## Result
+**300/300 passed (100%)**
+
+| Action | Passed | Checked |
+|---|---|---|
+| reattempt | 97/97 | action, language, opening message, day offset, slot, exactly one TMS write |
+| address_update | 55/55 | action, line1, landmark, pincode, rejected wrong pincode, one write |
+| prepaid | 31/31 | action, one `payment-mode` write |
+| rto | 26/26 | action, one `rto` write |
+| no_reply | 21/21 | one reminder sent, second silence hands to the desk |
+| close_politely | 20/20 | no argument, support contact, no write |
+| redirect | 18/18 | off-topic reply, no write |
+| no_promise | 17/17 | cannot-offer reply, no write |
+| opt_out | 15/15 | opt-out reply, `opt-out` write, no further reply |
+| **Total** | **300/300** | |
+
+The harness replays each labelled conversation through the real agent with an in-memory store and the local `DemoTms` stand-in. It checks the outcome, language, opening message, date offset and slot for re-attempts, address fields and the rejected pincode for address changes, and the write count for every action.
+
+## What this score does and does not mean
+- It is measured on the 300 labelled conversations from the pilot pack, and the parser rules were tuned on that set. **It is not a held-out accuracy.** Expect lower accuracy on new wording, spelling variants and mixed-script messages.
+- The sample covers English, Hinglish, Hindi and Tamil across all five NDR reasons and the ten brands. It includes short pincode corrections (e.g. `41102` then `411021`) and Sunday/out-of-window cases.
+- The rules behave predictably: outside the 3-day window, past dates and "next week" are rejected; a Sunday inside the window moves to Monday; a short pincode is rejected before any TMS check; a pincode that is invalid or unserviceable is rejected before a write.
+- Unknown phrasing is safe: the agent asks one clarifying question, then hands off after three unclear replies.
+
+## Cost
+- Model cost: **INR 0** per conversation. The agent uses deterministic rules, multilingual templates and no external model.
+- Messaging cost: the console uses `MESSAGE_COST_INR` (default INR 0.10 per outbound message, an assumption for a WhatsApp utility message; web chat is INR 0 today). A typical rescue uses 3 to 5 outbound messages, so the estimate is **INR 0.30 to 0.50 per rescue**, under the INR 10 target.
+- Infrastructure: one Worker request per turn, a few D1 rows; the demo database holds 98 seeded conversations and 412 messages at about 250 KB.
+
+## Local end-to-end checks
+Against `wrangler dev` plus the official mock TMS (`node:sqlite`), with failure mode `write-500-after-apply`:
+
+- 73/73 checks pass, covering health and pages, ops auth, four-language demo links, eval hooks, a re-attempt under a lost 500 response (one TMS write, one timeline `REATTEMPT_SCHEDULED`, replay recorded), wrong and unserviceable pincodes, STOP opt-out in Hindi (and desk send/takeover blocked with 409), Tamil re-attempt and "next week" rejection, no-promise and abuse handling, metrics, filters, demo chat, reminders, takeover, hand back, poll idempotency and cron tick.
+- Unit tests: 46/46 pass (`bun test`).
