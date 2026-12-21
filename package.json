@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Dellivery NDR rescue: multilingual WhatsApp-style chat agent, idempotent TMS write-back, and ops console.",
   "scripts": {
-    "dev": "wrangler dev --port 8787",
+    "dev": "wrangler dev --port 8787 --var EVAL_MODE:true",
     "build": "bun build src/index.ts --target=browser --format=esm --outfile=dist/worker.js",
     "typecheck": "tsc --noEmit",
     "test": "bun test",

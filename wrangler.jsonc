@@ -15,9 +15,9 @@
       "database_id": "cb5a2eaa-54be-4dc3-8665-fbd1fd824ae0"
     }
   ],
+  // No credentials here. Set secrets with `wrangler secret put` or Sites secrets.
+  // OPS_KEY is required for the ops console. Eval hooks are off unless EVAL_MODE is set.
   "vars": {
-    "OPS_KEY": "ops-demo",
-    "EVAL_MODE": "true",
     "REMINDER_MINUTES": "120",
     "MESSAGE_COST_INR": "0.1"
   },

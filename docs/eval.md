@@ -31,8 +31,15 @@ The harness replays each labelled conversation through the real agent with an in
 - Messaging cost: the console uses `MESSAGE_COST_INR` (default INR 0.10 per outbound message, an assumption for a WhatsApp utility message; web chat is INR 0 today). A typical rescue uses 3 to 5 outbound messages, so the estimate is **INR 0.30 to 0.50 per rescue**, under the INR 10 target.
 - Infrastructure: one Worker request per turn, a few D1 rows; the demo database holds 98 seeded conversations and 412 messages at about 250 KB.
 
-## Local end-to-end checks
+## Evaluation endpoint security
+- The eval hooks are off unless `EVAL_MODE` is explicitly set to `true`/`1`/`on`/`yes`. Local development sets `EVAL_MODE=true`; production and preview do not set it, so `/api/eval/*` returns `404` there.
+- Protected evaluation environments can also set `EVAL_KEY`; clients must then send `x-eval-key`.
+- Eval responses contain no TMS key, tenant record or customer chat token. Errors return a code, not raw upstream bodies.
+
+## Local and live verification
 Against `wrangler dev` plus the official mock TMS (`node:sqlite`), with failure mode `write-500-after-apply`:
 
-- 73/73 checks pass, covering health and pages, ops auth, four-language demo links, eval hooks, a re-attempt under a lost 500 response (one TMS write, one timeline `REATTEMPT_SCHEDULED`, replay recorded), wrong and unserviceable pincodes, STOP opt-out in Hindi (and desk send/takeover blocked with 409), Tamil re-attempt and "next week" rejection, no-promise and abuse handling, metrics, filters, demo chat, reminders, takeover, hand back, poll idempotency and cron tick.
-- Unit tests: 46/46 pass (`bun test`).
+- 78/78 local integration checks pass, covering health and pages, ops auth (no key, wrong key, old public demo key), webhook secret checks, four-language demo links, eval hooks, a re-attempt under a lost 500 response (one TMS write, one timeline `REATTEMPT_SCHEDULED`, replay recorded), wrong and unserviceable pincodes, STOP opt-out in Hindi (and desk send/takeover blocked with 409), Tamil re-attempt and "next week" rejection, no-promise and abuse handling, metrics, filters, demo chat, reminders, takeover, hand back, poll idempotency and cron tick (including rejection of the old query-string secret).
+- Tenant keys in the local D1 were inspected: every row starts with `enc:v1:` and the plaintext TMS key is absent.
+- Unit tests: 56/56 pass (`bun test`), including new tests for AES-GCM encryption, credential comparison, secret masking, auth defaults and STOP bypass protection.
+- Live security checks: 54/54 pass on both preview and production, covering public pages, disabled eval routes, unauthenticated ops rejection, authorized ops access, no API keys in responses, webhook/cron auth, demo links, demo chat, STOP opt-out and blocked desk actions.

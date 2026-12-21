@@ -2,8 +2,10 @@ import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { DemoTms, RescueAgent } from './agent';
 import { getBrandConfig } from './config';
+import { decryptSecret, encryptSecret, isEncryptedSecret, safeEqual } from './crypto';
 import { D1Store, ensureDemoSeed, ensureSchema } from './db';
 import { maskForLog } from './safety';
+import { cronSecret, evalKey, isEvalEnabled, opsKey, tenantSecret, webhookSecret } from './security';
 import { TmsClient, TmsError, tmsBaseUrl } from './tms';
 import type { Conversation, Lang, Message, NdrEvent, TmsLike } from './types';
 
@@ -14,12 +16,15 @@ export interface Env {
   TMS_BASE_URL?: string;
   TMS_API_KEY?: string;
   OPS_KEY?: string;
+  TENANT_KEY_SECRET?: string;
   EVAL_MODE?: string;
+  EVAL_KEY?: string;
   REMINDER_MINUTES?: string;
   MESSAGE_COST_INR?: string;
   BRAND_CONFIG?: string;
   TMS_MAX_ATTEMPTS?: string;
   CRON_SECRET?: string;
+  WEBHOOK_SECRET?: string;
   POLL_MAX?: string;
 }
 
@@ -89,12 +94,7 @@ async function createDemoConversation(env: Env, store: D1Store, opts: { reason?:
 // ---------- small helpers ----------
 
 function evalEnabled(env: Env): boolean {
-  const v = String(env.EVAL_MODE ?? '').trim().toLowerCase();
-  return !(v === 'false' || v === '0' || v === 'off' || v === 'no');
-}
-
-function opsKey(env: Env): string {
-  return env.OPS_KEY || 'ops-demo';
+  return isEvalEnabled(env);
 }
 
 function maxAttempts(env: Env): number {
@@ -153,12 +153,27 @@ async function tenantIdFor(apiKey: string): Promise<string> {
 
 async function tenantOf(env: Env, apiKey: string): Promise<string> {
   const id = await tenantIdFor(apiKey);
-  await env.DB.prepare(
-    `INSERT INTO tenants (id, api_key, base_url, created_at) VALUES (?,?,?,?)
-     ON CONFLICT(id) DO UPDATE SET base_url = excluded.base_url`,
-  )
-    .bind(id, apiKey, tmsBaseUrl(env), Date.now())
-    .run();
+  const secret = tenantSecret(env);
+  if (!secret) throw new Error('Tenant key encryption is not configured');
+  const existing = (await env.DB.prepare('SELECT api_key FROM tenants WHERE id = ?').bind(id).first()) as
+    | { api_key: string }
+    | null;
+  if (!existing) {
+    const encrypted = await encryptSecret(apiKey, secret);
+    await env.DB.prepare('INSERT INTO tenants (id, api_key, base_url, created_at) VALUES (?,?,?,?)')
+      .bind(id, encrypted, tmsBaseUrl(env), Date.now())
+      .run();
+    return id;
+  }
+  // Migrate legacy plaintext rows to ciphertext on first use.
+  if (!isEncryptedSecret(String(existing.api_key))) {
+    const encrypted = await encryptSecret(apiKey, secret);
+    await env.DB.prepare('UPDATE tenants SET api_key = ?, base_url = ? WHERE id = ?')
+      .bind(encrypted, tmsBaseUrl(env), id)
+      .run();
+  } else {
+    await env.DB.prepare('UPDATE tenants SET base_url = ? WHERE id = ?').bind(tmsBaseUrl(env), id).run();
+  }
   return id;
 }
 
@@ -168,9 +183,20 @@ async function tmsFor(env: Env, tenant: string): Promise<TmsClient | null> {
     | { api_key: string; base_url: string }
     | null;
   if (!row) return null;
+  const secret = tenantSecret(env);
+  const apiKey = await decryptSecret(String(row.api_key), secret);
+  if (!apiKey) return null;
+  if (!isEncryptedSecret(String(row.api_key)) && secret) {
+    try {
+      const encrypted = await encryptSecret(apiKey, secret);
+      await env.DB.prepare('UPDATE tenants SET api_key = ? WHERE id = ?').bind(encrypted, tenant).run();
+    } catch {
+      // Keep using the working credential even if migration fails.
+    }
+  }
   return new TmsClient({
     baseUrl: row.base_url || tmsBaseUrl(env),
-    apiKey: row.api_key,
+    apiKey,
     maxAttempts: maxAttempts(env),
   });
 }
@@ -438,11 +464,22 @@ app.post('/api/chat/:token', async (c) => {
   return c.json(await chatPayload(store, after));
 });
 
-// ---------- eval hooks (EVAL_MODE) ----------
+// ---------- eval hooks (EVAL_MODE, local or protected eval only) ----------
+
+app.use('/api/eval/*', async (c, next) => {
+  // Off by default and always off in production. Hide the routes when disabled.
+  if (!evalEnabled(c.env)) return c.json({ error: 'Not found' }, 404);
+  const required = evalKey(c.env);
+  if (required) {
+    const provided = c.req.header('x-eval-key') || '';
+    if (!(await safeEqual(provided, required))) return c.json({ error: 'Eval key required' }, 401);
+  }
+  await setup(c.env);
+  await next();
+  c.header('Cache-Control', 'no-store');
+});
 
 app.post('/api/eval/conversations', async (c) => {
-  await setup(c.env);
-  if (!evalEnabled(c.env)) return c.json({ error: 'Eval hooks are disabled' }, 403);
   const body = await readJson(c);
   const awb = typeof body?.awb === 'string' ? body.awb.trim() : '';
   const key = typeof body?.tms_api_key === 'string' ? body.tms_api_key.trim() : '';
@@ -460,7 +497,6 @@ app.post('/api/eval/conversations', async (c) => {
     return c.json(
       {
         conversation_id: conv.id,
-        chat_url: `/c/${conv.token}`,
         language: conv.language,
         status: conv.status,
         messages: messages.map(pubMsg),
@@ -475,8 +511,6 @@ app.post('/api/eval/conversations', async (c) => {
 });
 
 app.post('/api/eval/conversations/:id/messages', async (c) => {
-  await setup(c.env);
-  if (!evalEnabled(c.env)) return c.json({ error: 'Eval hooks are disabled' }, 403);
   const id = c.req.param('id');
   const store = new D1Store(c.env.DB);
   const conv = await store.getConversation(id);
@@ -507,6 +541,10 @@ app.post('/api/eval/conversations/:id/messages', async (c) => {
 // ---------- TMS webhook ----------
 
 app.post('/webhooks/tms', async (c) => {
+  const secret = webhookSecret(c.env);
+  if (!secret) return c.json({ error: 'Webhook is not configured' }, 403);
+  const provided = c.req.header('x-webhook-secret') || c.req.header('x-tms-secret') || '';
+  if (!(await safeEqual(provided, secret))) return c.json({ error: 'Forbidden' }, 403);
   await setup(c.env);
   const body = await readJson(c);
   const event = String(body?.event || '');
@@ -529,10 +567,13 @@ app.post('/webhooks/tms', async (c) => {
 // ---------- ops API ----------
 
 app.use('/api/ops/*', async (c, next) => {
+  const expected = opsKey(c.env);
+  if (!expected) return c.json({ error: 'Ops access is not configured' }, 503);
   const provided = c.req.header('x-ops-key') || '';
-  if (provided !== opsKey(c.env)) return c.json({ error: 'Ops key required' }, 401);
+  if (!provided || !(await safeEqual(provided, expected))) return c.json({ error: 'Ops key required' }, 401);
   await setup(c.env);
   await next();
+  c.header('Cache-Control', 'no-store');
 });
 
 app.get('/api/ops/metrics', async (c) => c.json(await buildMetrics(c.env)));
@@ -590,34 +631,42 @@ app.get('/api/ops/conversations/:id/timeline', async (c) => {
 app.post('/api/ops/conversations/:id/takeover', async (c) => {
   const store = new D1Store(c.env.DB);
   const id = c.req.param('id');
-  const conv = await store.getConversation(id);
-  if (!conv) return c.json({ error: 'Not found' }, 404);
   const body = await readJson(c);
   const on = Boolean(body?.on);
-  if (on && (conv.status === 'opted_out' || conv.status === 'closed')) {
-    return c.json({ error: 'Conversation is closed; no messages can be sent' }, 409);
-  }
-  const agent = newAgent(store, c.env);
-  const after = await serial(id, () => agent.setTakeover(id, on));
-  if (!after) return c.json({ error: 'Not found' }, 404);
+  const res = await serial(id, async () => {
+    const conv = await store.getConversation(id);
+    if (!conv) return { code: 404 as const };
+    if (on && (conv.status === 'opted_out' || conv.status === 'closed')) return { code: 409 as const };
+    const agent = newAgent(store, c.env);
+    const after = await agent.setTakeover(id, on);
+    if (!after) return { code: 404 as const };
+    return { after };
+  });
+  if (res.code === 404) return c.json({ error: 'Not found' }, 404);
+  if (res.code === 409) return c.json({ error: 'Conversation is closed; no messages can be sent' }, 409);
+  const after = res.after!;
   return c.json({ takeover: Boolean(after.takeover), status: after.status, id });
 });
 
 app.post('/api/ops/conversations/:id/send', async (c) => {
   const store = new D1Store(c.env.DB);
   const id = c.req.param('id');
-  const conv = await store.getConversation(id);
-  if (!conv) return c.json({ error: 'Not found' }, 404);
-  if (conv.status === 'opted_out' || conv.status === 'closed') {
-    return c.json({ error: 'Conversation is closed; no messages can be sent' }, 409);
-  }
   const body = await readJson(c);
   const text = typeof body?.text === 'string' ? body.text.trim() : '';
-  if (!text) return c.json({ error: 'text is required' }, 400);
-  const agent = newAgent(store, c.env);
-  const msg = await serial(id, () => agent.opsSend(id, text));
-  if (!msg) return c.json({ error: 'text is required' }, 400);
-  return c.json({ sent: true, message: pubMsg(msg) });
+  const res = await serial(id, async () => {
+    const conv = await store.getConversation(id);
+    if (!conv) return { error: 'Not found' as const, code: 404 as const };
+    if (conv.status === 'opted_out' || conv.status === 'closed') {
+      return { error: 'Conversation is closed; no messages can be sent' as const, code: 409 as const };
+    }
+    if (!text) return { error: 'text is required' as const, code: 400 as const };
+    const agent = newAgent(store, c.env);
+    const msg = await agent.opsSend(id, text);
+    if (!msg) return { error: 'text is required' as const, code: 400 as const };
+    return { msg };
+  });
+  if ('error' in res) return c.json({ error: res.error }, res.code);
+  return c.json({ sent: true, message: pubMsg(res.msg) });
 });
 
 app.post('/api/ops/conversations/:id/remind', async (c) => {
@@ -681,10 +730,11 @@ app.post('/api/ops/demo/conversations', async (c) => {
 });
 
 app.post('/api/cron/tick', async (c) => {
+  const secret = cronSecret(c.env);
+  if (!secret) return c.json({ error: 'Forbidden' }, 403);
+  const provided = c.req.header('x-cron-secret') || '';
+  if (!(await safeEqual(provided, secret))) return c.json({ error: 'Forbidden' }, 403);
   await setup(c.env);
-  const secret = c.env.CRON_SECRET || opsKey(c.env);
-  const provided = c.req.header('x-cron-secret') || c.req.header('x-ops-key') || c.req.query('key') || '';
-  if (provided !== secret) return c.json({ error: 'Forbidden' }, 403);
   const res = await tick(c.env);
   return c.json({ ok: true, ...res });
 });

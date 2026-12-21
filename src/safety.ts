@@ -24,9 +24,21 @@ export function maskPhone(phone?: string | null): string {
   return `••••••${digits.slice(-4)}`;
 }
 
+// Remove credentials and auth headers from any log line or error message.
+export function maskSecrets(text: string): string {
+  return String(text || '')
+    .replace(/\b(Bearer)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 [REDACTED]')
+    .replace(/\b(x-ops-key|x-cron-secret|x-eval-key|x-webhook-secret|authorization)\b\s*[:=]\s*[^\s,;}]+/gi, (_m, h) => `${h}: [REDACTED]`)
+    .replace(
+      /((?:api[_-]?key|tms[_-]?api[_-]?key|ops[_-]?key|cron[_-]?secret|webhook[_-]?secret|eval[_-]?key|access[_-]?token|token|secret|password)["']?\s*[:=]\s*["']?)([^\s,;}"']+)/gi,
+      '$1[REDACTED]',
+    )
+    .replace(/\b(?:tms|sk|pk)_[A-Za-z0-9_-]{8,}\b/g, '[REDACTED]');
+}
+
 export function maskForLog(value: unknown): string {
   const raw = typeof value === 'string' ? value : value instanceof Error ? value.message : JSON.stringify(value);
-  return maskPii(raw || '')
+  return maskSecrets(maskPii(raw || ''))
     .replace(/(?:line1|address|landmark)=([^,;}]+)/gi, (match) => `${match.slice(0, match.indexOf('=') + 1)}[REDACTED]`)
     .slice(0, 500);
 }

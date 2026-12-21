@@ -1,7 +1,7 @@
 # Walkthrough for the NDR desk
 
 ## 1. Wrong reschedule role-play (Sunday trap)
-Open the ops console (`/ops`, key `ops-demo`), note the current time in the timeline, then open a waiting chat from the landing page or from **New demo chat**.
+Open the ops console (`/ops`) with the `OPS_KEY` configured for this environment (see README; there is no public default key), note the current time in the timeline, then open a waiting chat from the landing page or from **New demo chat**.
 
 1. Customer (Hinglish): "Haan chahiye. parso shaam mein aa jao bhaiya"
    Agent: asks to confirm "23 Dec (Wed), evening slot" with YES / NO. Nothing is written yet.
@@ -58,6 +58,13 @@ Top of the console:
 - Est. cost / rescue: outbound messages times `MESSAGE_COST_INR` (default INR 0.10) divided by rescues. Model cost is zero.
 
 Filters: status, reason, language, brand and free-text search across AWB, brand, NDR id and message text.
+
+## Security and access
+- The ops console and `/api/ops/*` require `x-ops-key`. Production has no default key; a missing `OPS_KEY` makes ops fail closed with `503`.
+- Eval hooks (`/api/eval/*`) are off in production and return `404`. Local development enables them with `EVAL_MODE=true`; protected eval environments also set `EVAL_KEY` and send `x-eval-key`.
+- Tenant TMS keys are encrypted at rest in D1 with AES-GCM. Keys are never shown in the console, logs or error responses.
+- The TMS webhook requires `x-webhook-secret` and the cron tick endpoint requires `x-cron-secret`.
+- STOP is checked before takeover, and desk send and takeover return `409` on opted-out or closed chats.
 
 ## Scoping trade-offs
 - No LLM: deterministic NLU and templates. Safer and cheaper, less flexible wording; a model can be added later only to classify unclear messages, with masked text.

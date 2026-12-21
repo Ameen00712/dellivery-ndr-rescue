@@ -649,6 +649,7 @@ export class RescueAgent {
     if (!conv) return null;
     const at = this.now();
     if (on) {
+      if (conv.status === 'opted_out' || conv.status === 'closed') return null;
       if (conv.takeover && conv.status === 'human') return conv;
       await this.save(conv, { takeover: 1, status: 'human', last_intent: 'human' });
       await this.event(conv, 'HUMAN_TOOK_OVER', '', at);
@@ -670,6 +671,7 @@ export class RescueAgent {
   async opsSend(id: string, rawText: string): Promise<Message | null> {
     const conv = await this.store.getConversation(id);
     if (!conv) return null;
+    if (conv.status === 'opted_out' || conv.status === 'closed') return null;
     const text = cleanText(rawText);
     if (!text) return null;
     const at = this.now();
