@@ -4,6 +4,23 @@ A multilingual chat agent that rescues failed cash-on-delivery deliveries for De
 
 Live demo: https://dellivery-ndr-rescue-pewu0a.freebuff.site
 Ops console: https://dellivery-ndr-rescue-pewu0a.freebuff.site/ops — it requires the `OPS_KEY` secret configured for the environment. There is no public default key.
+Preview: https://dellivery-ndr-rescue-pewu0a-preview.freebuff.site
+
+Documentation: [ARCHITECTURE.md](ARCHITECTURE.md) · [docs/discovery.md](docs/discovery.md) · [docs/eval.md](docs/eval.md) · [docs/walkthrough.md](docs/walkthrough.md) · [docs/ai-usage.md](docs/ai-usage.md) · [.env.example](.env.example)
+
+## Feature status
+
+| Area | Status | Where / notes |
+|---|---|---|
+| Discovery | Complete | [docs/discovery.md](docs/discovery.md): users, baseline metrics, scope, trade-offs, risks and week-1 plan. |
+| TMS integration | Complete | [src/tms.ts](src/tms.ts): auth, retries, backoff, rate limit, pagination, idempotent writes. Live-verified against the official sandbox `https://d2fx6o52qv8n2b.cloudfront.net` (14/14 direct client checks, 19/19 deployed eval checks per environment). |
+| Multilingual agent | Complete | [src/nlu.ts](src/nlu.ts), [src/agent.ts](src/agent.ts), [src/i18n.ts](src/i18n.ts): deterministic rules and reviewed templates in English, Hinglish, Hindi and Tamil. 300/300 on the labelled pilot set (not a held-out score). |
+| Writeback and timeline | Complete | Idempotency key `rescue:{awb}:{action}`, replay detection, full timeline events, pincode check before address write, failure handoff to the desk. |
+| Ops console | Complete | [public/ops.html](public/ops.html), [public/ops.js](public/ops.js), `/api/ops/*`: filters, conversation detail, takeover, desk send, reminders, metrics, optional live TMS state, tenant key status/rotation. Requires `x-ops-key`. |
+| Safety | Complete | [src/safety.ts](src/safety.ts): PII and secret masking, no-promise replies, STOP opt-out in four languages, abuse close, chat rate limiting with STOP bypass. |
+| Evaluation harness | Complete | `bun test` 66/66, `bun run eval` 300/300, local integration 84/84, live eval hooks 19/19 on production and preview, live security 64/64 on both. |
+| Brand configuration | Complete | [src/config.ts](src/config.ts), `GET /api/config?brand=`: brand tone defaults for 10 pilot brands, allowed actions, languages, reminder delay, optional `BRAND_CONFIG` JSON override. |
+| Deployment | Complete | Live production and preview on Freebuff Sites (D1 binding `DB`, 15-minute cron). Production and preview are published and verified. Deployment settings are documented in [Deploy](#deploy). |
 
 ## What is in the build
 
@@ -20,6 +37,9 @@ Ops console: https://dellivery-ndr-rescue-pewu0a.freebuff.site/ops — it requir
 | Eval hooks (`EVAL_MODE`; enabled on production and preview) | [src/index.ts](src/index.ts) |
 | 300-conversation eval: 300/300 | [docs/eval.md](docs/eval.md), [scripts/eval.ts](scripts/eval.ts) |
 | Walkthrough, trade-offs, week-1 plan | [docs/walkthrough.md](docs/walkthrough.md) |
+| Architecture, data model, integration strategy | [ARCHITECTURE.md](ARCHITECTURE.md) |
+| AI usage disclosure | [docs/ai-usage.md](docs/ai-usage.md) |
+| Environment template | [.env.example](.env.example) |
 
 Stack: TypeScript, Hono, Cloudflare Workers, D1 (SQLite), static HTML/CSS/JS. Build with Bun, deploy as a Worker bundle plus static assets.
 
@@ -58,6 +78,33 @@ Handled intents: re-attempt, address update, switch to prepaid, confirm RTO, STO
 - `POST /api/ops/conversations/:id/remind` runs the one-reminder-then-handoff rule for one chat.
 - `POST /api/ops/reminders/run?minutes=120`, `POST /api/ops/poll`, `POST /api/ops/demo/conversations`.
 - `OPTED_OUT` and `closed` chats refuse takeover and desk sends with `409`; STOP is honoured even while a human has taken over. These checks run inside the per-conversation lock, so a concurrent STOP cannot be bypassed.
+
+## Live URLs and evaluator access
+
+| What | URL |
+|---|---|
+| Customer-facing live app | https://dellivery-ndr-rescue-pewu0a.freebuff.site |
+| Ops console | https://dellivery-ndr-rescue-pewu0a.freebuff.site/ops |
+| Preview | https://dellivery-ndr-rescue-pewu0a-preview.freebuff.site |
+| Health check | https://dellivery-ndr-rescue-pewu0a.freebuff.site/health |
+
+### Customer demo
+
+1. Open https://dellivery-ndr-rescue-pewu0a.freebuff.site and choose a language demo link (English, Hinglish, Hindi or Tamil). The links come from `GET /api/demo/links`; the first request seeds synthetic demo data and creates a fresh waiting chat if needed.
+2. Or open a chat directly at `/c/:token` using the token from the landing page or the ops console's **New demo chat** button.
+3. Try messages such as "Yes I want it, tomorrow morning works" (re-attempt), an address change with pincode `411021` (address issue), `STOP` (opt-out in any of the four languages), or an off-topic or refund request.
+4. Demo chats use the `demo` tenant with synthetic data and the in-worker `DemoTms` stand-in. They do not write to the official TMS sandbox.
+
+### Ops console access for the evaluator
+
+- The ops console at `/ops` asks for the environment's `OPS_KEY` and stores it in the browser tab's `localStorage`. Every `/api/ops/*` request sends it as `x-ops-key`.
+- `OPS_KEY` is a Worker secret and has no public default value. It is never in the repository, the frontend bundle, the database or these docs. The deployment owner obtains it from the environment's secret settings (Freebuff Sites → Secrets, or Cloudflare `wrangler secret`) and shares it privately with the evaluator. There are no public login credentials.
+- Without a key, `/api/ops/*` returns `401`. If `OPS_KEY` is unset, ops fails closed with `503`.
+
+### Evaluation endpoints
+
+- `EVAL_MODE=true` is set on production and preview, so both required hooks are live (see [Eval hooks](#eval-hooks) for exact request and response formats).
+- `EVAL_KEY` is **not configured** on production or preview. No extra header is needed; if `EVAL_KEY` is set later, send the matching `x-eval-key` header. Never publish `OPS_KEY`, `EVAL_KEY`, `TMS_API_KEY` or any other secret.
 
 ## Authentication and security
 
@@ -151,7 +198,9 @@ Pages: `/` (landing), `/ops` (console), `/c/:token` (customer chat).
 
 ## Configuration
 
-Environment variables and secrets. Never commit real values. On Cloudflare Workers use `wrangler secret put`; on Sites add them in Sites → Secrets.
+Start from [.env.example](.env.example), which lists every supported variable with safe placeholders and notes which are required, optional, environment-specific or rotation-only. Never commit real values, and do not copy `.env.example` values into a deployment unchanged.
+
+Cloudflare Worker secrets are not ordinary `.env` variables: Workers do not read `.env` files at runtime. For local development put values in `.dev.vars` (gitignored) or pass `--var` to Wrangler. In deployment, set secrets with `wrangler secret put` or in Sites → Secrets; plain tuning values can go in `wrangler.jsonc` `vars` or Worker environment variables. Production and preview use separate, independent secret values.
 
 | Name | Required | Use |
 |---|---|---|
@@ -177,25 +226,19 @@ Environment variables and secrets. Never commit real values. On Cloudflare Worke
 
 Needs Bun (and Node.js for `wrangler dev`; Bun cannot forward requests to workerd).
 
+### Local setup
+
 ```bash
 bun install
-bun run typecheck        # tsc --noEmit
-bun test                 # unit tests
-bun run eval             # 300 sample conversations -> 300/300
-bun run seed:demo        # rebuild src/demo-seed.json from the sample set
-bun run build            # dist/worker.js for Sites
+cp .env.example .dev.vars   # then replace placeholders with local values
+bun run typecheck           # tsc --noEmit
+bun test                    # unit tests
+bun run eval                # 300 sample conversations -> 300/300
+bun run seed:demo           # rebuild src/demo-seed.json from the sample set
+bun run build               # dist/worker.js for Sites
 ```
 
-For local Worker development, create `.dev.vars` (gitignored) with your own local values:
-
-```
-OPS_KEY=<your-local-ops-key>
-TENANT_KEY_SECRET=<your-local-encryption-secret>
-CRON_SECRET=<your-local-cron-secret>
-WEBHOOK_SECRET=<your-local-webhook-secret>
-EVAL_MODE=true
-TMS_API_KEY=<your-mock-TMS-sandbox-key>
-```
+`.env.example` is a template only; `.dev.vars` and `.env` are gitignored. For local Worker development, create `.dev.vars` with your own local values (at minimum `OPS_KEY`, `TENANT_KEY_SECRET`, `CRON_SECRET`, `WEBHOOK_SECRET`, `EVAL_MODE=true`). To work against the official sandbox, leave `TMS_URL` at its default and add a sandbox key as `TMS_API_KEY`; to work offline, point `TMS_URL` at a local mock on port 8088.
 
 Then run:
 
@@ -209,6 +252,30 @@ For the official mock TMS: run its `server.js` on port 8088 (needs `node:sqlite`
 
 The first request creates the D1 tables and seeds 98 demo conversations on the `demo` tenant. The demo tenant uses an in-worker stand-in (`DemoTms`) that applies the same date, Sunday, slot, pincode and idempotency rules.
 
+## Test commands and verified results
+
+These are the results recorded during the final compliance verification. They are not re-run by this documentation update.
+
+| Check | Command | Verified result |
+|---|---|---|
+| TypeScript | `bun run typecheck` | Pass |
+| Unit tests | `bun test` | 66/66 pass (5 files) |
+| 300-conversation evaluation | `bun run eval` | 300/300 pass (100%) |
+| Build | `bun run build` | Pass (`dist/worker.js`, 0.45 MB) |
+| Local integration (Wrangler dev + local mock TMS) | local integration script | 84/84 pass |
+| Official TMS sandbox client checks | local sandbox check script | 14/14 pass |
+| Deployed eval hooks (production) | live eval script | 19/19 pass |
+| Deployed eval hooks (preview) | live eval script | 19/19 pass |
+| Live security checks (production) | live security script | 64/64 pass |
+| Live security checks (preview) | live security script | 64/64 pass |
+| Rotation and access checks (production and preview) | rotation check script | 11/11 pass on each |
+
+The local integration, sandbox, live eval and live security scripts were development tools kept outside the repository (in a gitignored folder) and are not shipped here. The checklist of what they covered is in [docs/eval.md](docs/eval.md). The 300/300 score is on the labelled pilot set the rules were tuned on; it is not a held-out accuracy.
+
+## AI usage disclosure
+
+The product uses **no LLM or external AI service at runtime**. The agent is a deterministic rule parser (`src/nlu.ts`) plus a state machine (`src/agent.ts`) and reviewed multilingual reply templates (`src/i18n.ts`). Model cost is INR 0. AI coding assistance (the Freebuff coding agent) was used during development to help write and review code, tests and documentation. Full details are in [docs/ai-usage.md](docs/ai-usage.md).
+
 ## Deploy
 
 1. Build: `bun run build` (produces `dist/worker.js`).
@@ -219,6 +286,7 @@ The first request creates the D1 tables and seeds 98 demo conversations on the `
 
 ## Notes and limits
 
+- Architecture details, including the Mermaid diagrams, data model and TMS strategy, are in [ARCHITECTURE.md](ARCHITECTURE.md).
 - The official TMS sandbox is `https://d2fx6o52qv8n2b.cloudfront.net`. The older pilot hostname `https://d1koyi9gmfyw6w.cloudfront.net` no longer resolves. On the deployed worker the default TMS URL is the official sandbox; set `TMS_URL` if it changes.
 - The demo tenant's TMS stand-in is in-memory per worker isolate; real tenants use the D1-stored encrypted API key and the real TMS client.
 - The 300/300 eval is measured on the pilot pack's labelled conversations, which the rules were tuned on. It is not a held-out score; see [docs/eval.md](docs/eval.md).
