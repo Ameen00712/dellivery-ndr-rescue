@@ -167,9 +167,9 @@ describe('TmsClient', () => {
     expect(failed).toBe(true);
   });
 
-  test('tmsBaseUrl prefers TMS_URL and falls back to the pilot URL', () => {
+  test('tmsBaseUrl prefers TMS_URL and falls back to the official sandbox URL', () => {
     expect(tmsBaseUrl({ TMS_URL: 'http://local:8080/' })).toBe('http://local:8080');
     expect(tmsBaseUrl({ TMS_BASE_URL: 'http://other:9000' })).toBe('http://other:9000');
-    expect(tmsBaseUrl({})).toBe('https://d1koyi9gmfyw6w.cloudfront.net');
+    expect(tmsBaseUrl({})).toBe('https://d2fx6o52qv8n2b.cloudfront.net');
   });
 });

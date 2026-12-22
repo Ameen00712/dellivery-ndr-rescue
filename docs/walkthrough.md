@@ -61,7 +61,7 @@ Filters: status, reason, language, brand and free-text search across AWB, brand,
 
 ## Security and access
 - The ops console and `/api/ops/*` require `x-ops-key`. Production has no default key; a missing `OPS_KEY` makes ops fail closed with `503`.
-- Eval hooks (`/api/eval/*`) are off in production and return `404`. Local development enables them with `EVAL_MODE=true`; protected eval environments also set `EVAL_KEY` and send `x-eval-key`.
+- Eval hooks (`/api/eval/*`) are hidden when `EVAL_MODE` is not set. Local development, production and preview set `EVAL_MODE=true` so the automated evaluator can call them. Optional `EVAL_KEY` adds an `x-eval-key` header check.
 - Tenant TMS keys are encrypted at rest in D1 with AES-GCM. Keys are never shown in the console, logs or error responses.
 - The TMS webhook requires `x-webhook-secret` and the cron tick endpoint requires `x-cron-secret`.
 - Customer chat POSTs are rate limited per conversation (6 per 10 seconds, 20 per minute) and per IP (120 per minute) using counters shared in D1. A blocked turn returns `429` with `Retry-After`. STOP bypasses the limiter.

@@ -17,7 +17,7 @@ Ops console: https://dellivery-ndr-rescue-pewu0a.freebuff.site/ops — it requir
 | Customer web chat (WhatsApp style) | [public/chat.html](public/chat.html), [public/chat.js](public/chat.js), `/api/chat/:token` |
 | Safety: PII masked, no promise replies, STOP opt-out | [src/safety.ts](src/safety.ts), [src/i18n.ts](src/i18n.ts), `src/agent.ts` |
 | Auth, eval gating, tenant key encryption | [src/security.ts](src/security.ts), [src/crypto.ts](src/crypto.ts), `src/index.ts` |
-| Eval hooks (`EVAL_MODE`, off by default) | [src/index.ts](src/index.ts) |
+| Eval hooks (`EVAL_MODE`; enabled on production and preview) | [src/index.ts](src/index.ts) |
 | 300-conversation eval: 300/300 | [docs/eval.md](docs/eval.md), [scripts/eval.ts](scripts/eval.ts) |
 | Walkthrough, trade-offs, week-1 plan | [docs/walkthrough.md](docs/walkthrough.md) |
 
@@ -70,10 +70,9 @@ Handled intents: re-attempt, address update, switch to prepaid, confirm RTO, STO
 
 ### Evaluation endpoint restrictions
 
-- `/api/eval/*` is off unless `EVAL_MODE` is explicitly one of `true`, `1`, `on` or `yes` in the Worker environment.
-- When disabled, both eval routes return `404` and do nothing.
-- Production and preview do not set `EVAL_MODE`, so eval hooks are disabled there.
-- For a protected evaluation environment, set `EVAL_MODE=true` and `EVAL_KEY`; clients then must send the matching `x-eval-key` header. When `EVAL_KEY` is unset, local development can use the hooks without a header.
+- `/api/eval/*` is hidden (returns `404`) unless `EVAL_MODE` is explicitly one of `true`, `1`, `on` or `yes` in the Worker environment.
+- Production and preview set `EVAL_MODE=true`, so the automated evaluator can call the two required hooks at the live URLs below.
+- `EVAL_KEY` is optional. When it is set, clients must send the matching `x-eval-key` header. It is currently unset on production and preview so an automated evaluator can call the hooks directly; to require a key, set `EVAL_KEY` in Sites secrets and give the value to the evaluator out of band.
 - Eval responses return only the conversation id, status, language and chat messages. They never return the TMS key, the stored tenant row, or the customer chat token.
 
 ### TMS credentials at rest
@@ -107,7 +106,14 @@ Handled intents: re-attempt, address update, switch to prepaid, confirm RTO, STO
 
 ## Eval hooks
 
-Enable locally with `EVAL_MODE=true` (the `bun run dev` script passes this flag).
+Enabled locally with `EVAL_MODE=true` (the `bun run dev` script passes this flag) and on the deployed production and preview environments. The automated evaluator can call these live URLs:
+
+```
+POST https://dellivery-ndr-rescue-pewu0a.freebuff.site/api/eval/conversations
+POST https://dellivery-ndr-rescue-pewu0a.freebuff.site/api/eval/conversations/{id}/messages
+```
+
+Preview uses the same paths on `https://dellivery-ndr-rescue-pewu0a-preview.freebuff.site`. No evaluation header is needed while `EVAL_KEY` is unset. If `EVAL_KEY` is configured for the environment, send it in the `x-eval-key` header.
 
 ```
 POST /api/eval/conversations
@@ -123,7 +129,7 @@ The eval start call looks up the AWB in the TMS sandbox for that key, maps the k
 
 Error mapping for TMS failures: 401/403 -> 401, 404 -> 404, other upstream failures -> 502 with `{error, code, upstream_status}`.
 
-The TMS base URL is `TMS_URL` (or `TMS_BASE_URL`), default `https://d1koyi9gmfyw6w.cloudfront.net`.
+The TMS base URL is `TMS_URL` (or `TMS_BASE_URL`), default `https://d2fx6o52qv8n2b.cloudfront.net` (the official Dellivery TMS sandbox).
 
 ## API summary
 
@@ -154,9 +160,9 @@ Environment variables and secrets. Never commit real values. On Cloudflare Worke
 | `TENANT_KEY_SECRET_PREVIOUS` | only during rotation | old encryption key(s), comma-separated, used to decrypt and re-encrypt existing rows. Remove after `key-status` is clean. |
 | `CRON_SECRET` | recommended | secret for `POST /api/cron/tick` (`x-cron-secret`). Falls back to `OPS_KEY`. |
 | `WEBHOOK_SECRET` | recommended | secret for `POST /webhooks/tms` (`x-webhook-secret`). Falls back to `CRON_SECRET`. |
-| `EVAL_MODE` | no | eval hooks are off unless set to `true`/`1`/`on`/`yes`. Keep unset in production. |
-| `EVAL_KEY` | no | when `EVAL_MODE` is on, requires matching `x-eval-key` header on eval routes. |
-| `TMS_URL` / `TMS_BASE_URL` | no | TMS base URL (default pilot TMS URL). |
+| `EVAL_MODE` | no | eval hooks are off unless set to `true`/`1`/`on`/`yes`. Set to `true` on production and preview for the evaluator. |
+| `EVAL_KEY` | no | when `EVAL_MODE` is on, requires matching `x-eval-key` header on eval routes. Optional; unset on production and preview. |
+| `TMS_URL` / `TMS_BASE_URL` | no | TMS base URL (default `https://d2fx6o52qv8n2b.cloudfront.net`, the official sandbox). |
 | `TMS_API_KEY` | no | key used by `/api/ops/poll` and the cron tick. |
 | `TMS_MAX_ATTEMPTS` | no | retry attempts per TMS call (default `5`). |
 | `POLL_MAX` | no | max open NDRs started per poll (default `50`). |
@@ -197,7 +203,7 @@ Then run:
 node node_modules/wrangler/bin/wrangler.js dev --port 8787 --var TMS_URL:http://127.0.0.1:8088
 ```
 
-`EVAL_MODE=true` enables the eval hooks for local testing. If it is not set, `/api/eval/*` returns `404`.
+`EVAL_MODE=true` enables the eval hooks for local testing. If it is not set, `/api/eval/*` returns `404`. Local tests use `TMS_URL=http://127.0.0.1:8088`; without it the client uses the official TMS sandbox.
 
 For the official mock TMS: run its `server.js` on port 8088 (needs `node:sqlite`), create a sandbox tenant with `POST /v1/sandbox/tenants {"name":"dev"}`, then use that key with the eval hooks. Set `POST /v1/sandbox/failure-mode {"mode":"write-500-after-apply"}` to test the lost-response case.
 
@@ -206,14 +212,14 @@ The first request creates the D1 tables and seeds 98 demo conversations on the `
 ## Deploy
 
 1. Build: `bun run build` (produces `dist/worker.js`).
-2. Set secrets in the target environment before or after the first deploy: `OPS_KEY`, `TENANT_KEY_SECRET`, `CRON_SECRET`, `WEBHOOK_SECRET`. Do not set `EVAL_MODE` in production.
+2. Set secrets in the target environment before or after the first deploy: `OPS_KEY`, `TENANT_KEY_SECRET`, `CRON_SECRET`, `WEBHOOK_SECRET`. For the evaluation hooks, set `EVAL_MODE=true` on production and preview. Set `EVAL_KEY` only if the evaluator will send `x-eval-key`.
 3. Sites: `deploy.json` points to `dist/worker.js` and `./public`. Deploy the manifest to the preview or production environment. Bind D1 to the `DB` binding for that environment.
 4. Wrangler: `wrangler deploy` uses `wrangler.jsonc` (D1 binding `DB`, assets binding `ASSETS`, 15-minute cron). Set secrets with `wrangler secret put OPS_KEY` (and the other names above).
-5. After deploy, verify `/health`, that `/api/ops/metrics` returns `401` without a key, that a valid `x-ops-key` works, and that `/api/eval/*` returns `404`.
+5. After deploy, verify `/health` (it shows `eval_mode` and `tms_url`), that `/api/ops/metrics` returns `401` without a key, that a valid `x-ops-key` works, and that `POST /api/eval/conversations {}` returns `400` (hooks enabled) or `401` (if `EVAL_KEY` is set).
 
 ## Notes and limits
 
-- The hosted TMS hostname did not resolve from the build machine, so end-to-end checks ran against the official mock TMS locally. On the deployed worker the default TMS URL is the pilot host; set `TMS_URL` if it changes.
+- The official TMS sandbox is `https://d2fx6o52qv8n2b.cloudfront.net`. The older pilot hostname `https://d1koyi9gmfyw6w.cloudfront.net` no longer resolves. On the deployed worker the default TMS URL is the official sandbox; set `TMS_URL` if it changes.
 - The demo tenant's TMS stand-in is in-memory per worker isolate; real tenants use the D1-stored encrypted API key and the real TMS client.
 - The 300/300 eval is measured on the pilot pack's labelled conversations, which the rules were tuned on. It is not a held-out score; see [docs/eval.md](docs/eval.md).
 - Channels: web chat now. The same engine can sit behind WhatsApp Business API later; voice calls are out of scope.

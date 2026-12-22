@@ -510,10 +510,10 @@ app.post('/api/chat/:token', async (c) => {
   return c.json(await chatPayload(store, after));
 });
 
-// ---------- eval hooks (EVAL_MODE, local or protected eval only) ----------
+// ---------- eval hooks (EVAL_MODE) ----------
 
 app.use('/api/eval/*', async (c, next) => {
-  // Off by default and always off in production. Hide the routes when disabled.
+  // Hidden when EVAL_MODE is not enabled. Optional EVAL_KEY adds x-eval-key auth.
   if (!evalEnabled(c.env)) return c.json({ error: 'Not found' }, 404);
   const required = evalKey(c.env);
   if (required) {

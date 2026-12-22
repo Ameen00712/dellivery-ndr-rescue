@@ -87,7 +87,7 @@
     <section class="landing-section">
       <div class="card eval-card">
         <h2>Eval hooks</h2>
-        <p>Eval hooks are off by default. In local development or a protected eval environment, set <code>EVAL_MODE=true</code> to expose the two test hooks against a TMS sandbox:</p>
+        <p>Eval hooks are disabled unless <code>EVAL_MODE=true</code>. They are enabled on the live evaluation deployment (see the README), with an optional <code>EVAL_KEY</code> header check. The two test hooks work against the official TMS sandbox:</p>
         <pre><code>POST /api/eval/conversations
   {"awb": "DLV...", "tms_api_key": "..."}
   → {"conversation_id": "...", "messages": [{"text": "..."}]}
@@ -95,7 +95,7 @@
 POST /api/eval/conversations/{id}/messages
   {"text": "..."}
   → {"messages": [{"text": "..."}], "status": "...", "outcome": {...}}</code></pre>
-        <p class="muted">The ops console requires the secret <code>OPS_KEY</code> configured for this environment. There is no default key. Production eval endpoints return 404.</p>
+        <p class="muted">The ops console requires the secret <code>OPS_KEY</code> configured for this environment. There is no default key. Eval endpoints return 404 when <code>EVAL_MODE</code> is not enabled.</p>
       </div>
     </section>
   </main>

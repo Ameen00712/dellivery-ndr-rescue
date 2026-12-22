@@ -14,7 +14,7 @@ function trim(value: unknown): string {
   return String(value ?? '').trim();
 }
 
-// Eval hooks are off unless EVAL_MODE is explicitly enabled (local dev or a protected eval env).
+// Eval hooks are off unless EVAL_MODE is explicitly enabled (local dev or an evaluation environment).
 export function isEvalEnabled(env: SecurityEnv): boolean {
   const v = trim(env.EVAL_MODE).toLowerCase();
   return v === 'true' || v === '1' || v === 'on' || v === 'yes';

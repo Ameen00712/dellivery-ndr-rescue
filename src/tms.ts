@@ -243,5 +243,5 @@ export class TmsClient implements TmsLike {
 }
 
 export function tmsBaseUrl(env: { TMS_URL?: string; TMS_BASE_URL?: string }): string {
-  return String(env.TMS_URL || env.TMS_BASE_URL || 'https://d1koyi9gmfyw6w.cloudfront.net').replace(/\/+$/, '');
+  return String(env.TMS_URL || env.TMS_BASE_URL || 'https://d2fx6o52qv8n2b.cloudfront.net').replace(/\/+$/, '');
 }
