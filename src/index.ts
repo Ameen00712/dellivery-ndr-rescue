@@ -434,6 +434,7 @@ app.get('/api/config', (c) => c.json(getBrandConfig(c.req.query('brand') || '', 
 // ---------- customer web chat ----------
 
 app.get('/api/chat/:token', async (c) => {
+  c.header('Cache-Control', 'no-store');
   await setup(c.env);
   const store = new D1Store(c.env.DB);
   const conv = await store.getConversationByToken(c.req.param('token'));
@@ -442,6 +443,7 @@ app.get('/api/chat/:token', async (c) => {
 });
 
 app.post('/api/chat/:token', async (c) => {
+  c.header('Cache-Control', 'no-store');
   await setup(c.env);
   const store = new D1Store(c.env.DB);
   const conv = await store.getConversationByToken(c.req.param('token'));
@@ -612,8 +614,10 @@ app.get('/api/ops/conversations/:id', async (c) => {
       shipment = { error: e instanceof TmsError ? `${e.status}/${e.code}` : 'TMS unavailable' };
     }
   }
+  // Never return the customer chat token from the ops API; the console does not need it.
+  const { token: _token, ...safeConversation } = conv;
   return c.json({
-    conversation: conv,
+    conversation: safeConversation,
     messages: messages.map(pubMsg),
     timeline,
     brand_config: getBrandConfig(conv.brand, c.env.BRAND_CONFIG),

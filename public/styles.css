@@ -299,10 +299,21 @@ select { appearance: auto; }
   .sidebar { position: static; max-height: 320px; }
   .detail { max-height: none; }
   .detail-body { min-height: 380px; }
-  .landing-links a:not(.btn) { display: none; }
   .landing-nav { padding: 14px 16px; }
   .landing-main { padding: 18px 16px 48px; }
   .topbar { padding: 10px 12px; }
   .metrics-wrap { padding: 10px 12px 2px; }
   .ops-main { padding: 10px 12px 16px; }
+}
+
+@media (max-width: 620px) {
+  .landing-links a:not(.btn) { display: none; }
+  .hero { padding-top: 20px; }
+  .hero-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; width: 100%; }
+  .hero-stats strong { font-size: 1.2rem; }
+  .hero-stats span { font-size: 0.74rem; max-width: none; }
+  .topbar { position: static; }
+  .topbar .btn { padding: 6px 10px; font-size: 0.8rem; }
+  .topbar-actions { gap: 6px; }
+  .sidebar { max-height: 360px; }
 }

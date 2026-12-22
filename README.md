@@ -81,7 +81,8 @@ Handled intents: re-attempt, address update, switch to prepaid, confirm RTO, STO
 - Tenant TMS API keys in D1 are encrypted with AES-GCM using `TENANT_KEY_SECRET` (falls back to `OPS_KEY` if unset). Stored format: `enc:v1:<iv>:<ciphertext>`.
 - Legacy plaintext rows stay readable and are re-encrypted on first use.
 - API keys are never logged, returned by any route, or included in error envelopes. `maskForLog` also redacts bearer tokens, auth headers, API keys and token-like strings.
-- The ops detail route exposes only the hashed tenant id, never the key.
+- The ops detail route exposes only the hashed tenant id, never the TMS key. It also omits the customer chat token, which no ops view needs.
+- Customer chat API responses are sent with `Cache-Control: no-store`.
 
 ### Other access controls
 
@@ -167,6 +168,7 @@ TENANT_KEY_SECRET=<your-local-encryption-secret>
 CRON_SECRET=<your-local-cron-secret>
 WEBHOOK_SECRET=<your-local-webhook-secret>
 EVAL_MODE=true
+TMS_API_KEY=<your-mock-TMS-sandbox-key>
 ```
 
 Then run:

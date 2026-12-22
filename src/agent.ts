@@ -3,7 +3,6 @@ import { prettyDate, slotLabel, t } from './i18n';
 import {
   addDays,
   asksForPromise,
-  dayDiff,
   detectLanguage,
   isAbuse,
   isAddressIntentOnly,
@@ -17,7 +16,6 @@ import {
   istToday,
   parseAddress,
   parseReschedule,
-  pincodeFromText,
   wantsPrepaidSoft,
   wantsPrepaidStrong,
   weekdayOf,
@@ -731,4 +729,3 @@ export class DemoTms implements TmsLike {
   }
 }
 
-export { pincodeFromText, dayDiff };

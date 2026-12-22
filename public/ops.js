@@ -266,16 +266,22 @@
     return `<div class="row ${esc(m.sender)}"><div class="bubble ${esc(m.sender)}"><div class="bubble-text">${esc(m.text)}</div><div class="bubble-meta">${esc(who)} · ${esc(fmtTime(m.at))}</div></div></div>`;
   }
 
-  function outcomeLine(o) {
+  function outcomeBits(o) {
     if (!o) return '';
-    const label = ACTION_LABEL[o.action] || o.action;
     const bits = [];
     if (o.date) bits.push(`${o.date} ${o.slot || ''}`);
     if (o.line1) bits.push(`${o.line1}${o.landmark ? `, near ${o.landmark}` : ''}, ${o.city || ''} ${o.pincode || ''}`);
     if (o.mode) bits.push(o.mode);
     if (o.payment_link) bits.push(o.payment_link);
     if (o.reason) bits.push(o.reason);
-    return bits.length ? `${esc(label)} — ${esc(bits.join(' · '))}` : esc(label);
+    return esc(bits.join(' · ').trim());
+  }
+
+  function outcomeLine(o) {
+    if (!o) return '';
+    const label = ACTION_LABEL[o.action] || o.action;
+    const bits = outcomeBits(o);
+    return bits ? `${esc(label)} — ${bits}` : esc(label);
   }
 
   function tmsPanel(d) {
@@ -363,7 +369,7 @@
           <button class="btn ghost" type="button" data-action="refresh">Refresh</button>
         </div>
       </div>
-      <div class="outcome-line">${c.outcome ? `<span class="outcome-tag">${esc(ACTION_LABEL[c.outcome.action] || c.outcome.action)}</span> ${outcomeLine(c.outcome)}` : `<span class="muted">Last intent: ${esc(c.last_intent || '—')}</span>`}</div>
+      <div class="outcome-line">${c.outcome ? `<span class="outcome-tag">${esc(ACTION_LABEL[c.outcome.action] || c.outcome.action)}</span>${outcomeBits(c.outcome) ? ` ${outcomeBits(c.outcome)}` : ''}` : `<span class="muted">Last intent: ${esc(c.last_intent || '—')}</span>`}</div>
     </div>
     ${tabs}
     <div class="detail-body">${body}</div>`;
