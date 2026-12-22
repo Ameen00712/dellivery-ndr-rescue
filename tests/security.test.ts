@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { DemoTms, RescueAgent } from '../src/agent';
-import { decryptSecret, encryptSecret, isEncryptedSecret, safeEqual } from '../src/crypto';
+import { decryptSecret, decryptSecretWithFallback, encryptSecret, isEncryptedSecret, safeEqual } from '../src/crypto';
 import { maskForLog, maskSecrets } from '../src/safety';
-import { cronSecret, evalKey, isEvalEnabled, opsKey, tenantSecret, webhookSecret } from '../src/security';
+import { cronSecret, evalKey, isEvalEnabled, opsKey, tenantPreviousSecrets, tenantSecret, webhookSecret } from '../src/security';
 import { MemoryStore } from '../src/store';
 import type { NdrEvent } from '../src/types';
 
@@ -31,6 +31,23 @@ describe('tenant credential encryption', () => {
 
   test('keeps legacy plaintext rows readable', async () => {
     expect(await decryptSecret('legacy-plain-key', 'dedicated-secret')).toBe('legacy-plain-key');
+  });
+
+  test('decrypts with the current key, then previous keys during rotation', async () => {
+    const rowCurrent = await encryptSecret('key-one', 'new-secret');
+    const rowOld = await encryptSecret('key-two', 'old-secret');
+    const current = await decryptSecretWithFallback(rowCurrent, 'new-secret', ['old-secret']);
+    expect(current).toEqual({ value: 'key-one', source: 'current' });
+    const old = await decryptSecretWithFallback(rowOld, 'new-secret', ['old-secret']);
+    expect(old).toEqual({ value: 'key-two', source: 'previous' });
+    const plain = await decryptSecretWithFallback('plain-key', 'new-secret', ['old-secret']);
+    expect(plain).toEqual({ value: 'plain-key', source: 'plaintext' });
+    expect(await decryptSecretWithFallback(rowOld, 'new-secret', [])).toBeNull();
+  });
+
+  test('previous rotation keys are parsed from a comma-separated list', () => {
+    expect(tenantPreviousSecrets({})).toEqual([]);
+    expect(tenantPreviousSecrets({ TENANT_KEY_SECRET_PREVIOUS: ' old-one , old-two ' })).toEqual(['old-one', 'old-two']);
   });
 
   test('safeEqual compares credentials without length shortcuts', async () => {

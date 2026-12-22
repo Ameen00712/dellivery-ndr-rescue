@@ -84,6 +84,20 @@ Handled intents: re-attempt, address update, switch to prepaid, confirm RTO, STO
 - The ops detail route exposes only the hashed tenant id, never the TMS key. It also omits the customer chat token, which no ops view needs.
 - Customer chat API responses are sent with `Cache-Control: no-store`.
 
+### Customer chat rate limiting
+
+- `POST /api/chat/:token` applies three fixed-window limits: 6 messages per 10 seconds per conversation (burst), 20 per minute per conversation, and 120 per minute per hashed client IP (from `cf-connecting-ip`) as a second layer.
+- Counters live in the D1 `rate_limits` table. Each hit runs an atomic `INSERT … ON CONFLICT DO UPDATE` and read in one D1 transaction, so limits hold across Worker isolates and concurrent requests cannot exceed a limit.
+- A blocked request returns `429` with a `Retry-After` header (seconds) and a JSON error. The customer chat shows the wait time.
+- `STOP` messages bypass the limiter, so an opt-out is never blocked. Normal conversations stay far below the burst and minute limits.
+- Override limits with `CHAT_RATE_BURST`, `CHAT_RATE_PER_MINUTE` and `CHAT_IP_RATE_PER_MINUTE` if needed. The cron tick deletes limiter rows older than one day.
+
+### Secret rotation
+
+- Production and preview use separate, independent values for `OPS_KEY`, `CRON_SECRET`, `WEBHOOK_SECRET` and `TENANT_KEY_SECRET`.
+- To rotate `TENANT_KEY_SECRET`: set the new value as `TENANT_KEY_SECRET`, put the old value in `TENANT_KEY_SECRET_PREVIOUS`, deploy, then call `GET /api/ops/tenants/key-status` and `POST /api/ops/tenants/rotate-keys` (both require `x-ops-key`). Old rows decrypt with the previous key and are re-encrypted under the new key. Tenant traffic also re-encrypts on first use as a fallback.
+- Remove the old key only after `key-status` shows `current == total`, `needsPrevious == 0`, `legacyPlaintext == 0` and `undecryptable == 0`. The rotation routes never return key values or tenant ids.
+
 ### Other access controls
 
 - `POST /webhooks/tms` requires `x-webhook-secret` matching `WEBHOOK_SECRET` (falls back to `CRON_SECRET`). If neither is set, the route returns `403`.
@@ -118,10 +132,12 @@ The TMS base URL is `TMS_URL` (or `TMS_BASE_URL`), default `https://d1koyi9gmfyw
 | `GET /health` | public | health, eval mode flag, conversation count |
 | `GET /api/demo/links` | public | one live demo chat link per language (synthetic demo tenant only) |
 | `GET /api/config?brand=` | public | brand rules (tone, actions, languages, reminder delay) |
-| `GET/POST /api/chat/:token` | token | customer web chat |
+| `GET/POST /api/chat/:token` | token | customer web chat; POST is rate limited (`429` + `Retry-After`) |
 | `POST /webhooks/tms` | `x-webhook-secret` | `ndr.created` webhook |
 | `/api/eval/*` | `EVAL_MODE` (+ `x-eval-key` if `EVAL_KEY` set) | test hooks above; `404` when disabled |
 | `/api/ops/*` | `x-ops-key` | console API; `401` without the key, `503` if not configured |
+| `GET /api/ops/tenants/key-status` | `x-ops-key` | tenant key encryption counts (no key values) |
+| `POST /api/ops/tenants/rotate-keys` | `x-ops-key` | re-encrypt tenant keys under the current secret |
 | `POST /api/cron/tick` | `x-cron-secret` | reminders + poll |
 | `scheduled` cron | Cloudflare | every 15 minutes: reminders + poll |
 
@@ -134,7 +150,8 @@ Environment variables and secrets. Never commit real values. On Cloudflare Worke
 | Name | Required | Use |
 |---|---|---|
 | `OPS_KEY` | yes | ops console key (`x-ops-key`). No default; ops fails closed if unset. |
-| `TENANT_KEY_SECRET` | recommended | dedicated AES-GCM secret for tenant TMS keys at rest. Falls back to `OPS_KEY` if unset. Rotating it makes existing encrypted keys unreadable. |
+| `TENANT_KEY_SECRET` | recommended | dedicated AES-GCM secret for tenant TMS keys at rest. Falls back to `OPS_KEY` if unset. |
+| `TENANT_KEY_SECRET_PREVIOUS` | only during rotation | old encryption key(s), comma-separated, used to decrypt and re-encrypt existing rows. Remove after `key-status` is clean. |
 | `CRON_SECRET` | recommended | secret for `POST /api/cron/tick` (`x-cron-secret`). Falls back to `OPS_KEY`. |
 | `WEBHOOK_SECRET` | recommended | secret for `POST /webhooks/tms` (`x-webhook-secret`). Falls back to `CRON_SECRET`. |
 | `EVAL_MODE` | no | eval hooks are off unless set to `true`/`1`/`on`/`yes`. Keep unset in production. |
@@ -145,6 +162,9 @@ Environment variables and secrets. Never commit real values. On Cloudflare Worke
 | `POLL_MAX` | no | max open NDRs started per poll (default `50`). |
 | `REMINDER_MINUTES` | no | silence before the one reminder (default `120`). |
 | `MESSAGE_COST_INR` | no | assumed cost per outbound message for cost metrics (default `0.1`). |
+| `CHAT_RATE_BURST` | no | customer chat burst limit per conversation per 10 seconds (default `6`). |
+| `CHAT_RATE_PER_MINUTE` | no | customer chat limit per conversation per minute (default `20`). |
+| `CHAT_IP_RATE_PER_MINUTE` | no | customer chat limit per client IP per minute (default `120`). |
 | `BRAND_CONFIG` | no | JSON override, e.g. `{"Bewakoof":{"allowedActions":["reattempt","address_update"]}}`. |
 
 ## Run locally

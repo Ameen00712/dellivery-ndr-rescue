@@ -2,10 +2,11 @@ import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { DemoTms, RescueAgent } from './agent';
 import { getBrandConfig } from './config';
-import { decryptSecret, encryptSecret, isEncryptedSecret, safeEqual } from './crypto';
+import { decryptSecretWithFallback, encryptSecret, isEncryptedSecret, safeEqual } from './crypto';
 import { D1Store, ensureDemoSeed, ensureSchema } from './db';
+import { checkChatRateLimit, d1RateLimitStore, DEFAULT_CHAT_RATE, type ChatRateConfig } from './ratelimit';
 import { maskForLog } from './safety';
-import { cronSecret, evalKey, isEvalEnabled, opsKey, tenantSecret, webhookSecret } from './security';
+import { cronSecret, evalKey, isEvalEnabled, opsKey, tenantPreviousSecrets, tenantSecret, webhookSecret } from './security';
 import { TmsClient, TmsError, tmsBaseUrl } from './tms';
 import type { Conversation, Lang, Message, NdrEvent, TmsLike } from './types';
 
@@ -26,6 +27,10 @@ export interface Env {
   CRON_SECRET?: string;
   WEBHOOK_SECRET?: string;
   POLL_MAX?: string;
+  TENANT_KEY_SECRET_PREVIOUS?: string;
+  CHAT_RATE_BURST?: string;
+  CHAT_RATE_PER_MINUTE?: string;
+  CHAT_IP_RATE_PER_MINUTE?: string;
 }
 
 type HonoEnv = { Bindings: Env };
@@ -184,10 +189,12 @@ async function tmsFor(env: Env, tenant: string): Promise<TmsClient | null> {
     | null;
   if (!row) return null;
   const secret = tenantSecret(env);
-  const apiKey = await decryptSecret(String(row.api_key), secret);
-  if (!apiKey) return null;
-  if (!isEncryptedSecret(String(row.api_key)) && secret) {
+  const decrypted = await decryptSecretWithFallback(String(row.api_key), secret, tenantPreviousSecrets(env));
+  if (!decrypted) return null;
+  const apiKey = decrypted.value;
+  if (decrypted.source !== 'current' && secret) {
     try {
+      // Re-encrypt plaintext or previous-key rows under the current key on first use.
       const encrypted = await encryptSecret(apiKey, secret);
       await env.DB.prepare('UPDATE tenants SET api_key = ? WHERE id = ?').bind(encrypted, tenant).run();
     } catch {
@@ -365,8 +372,27 @@ async function runPoll(env: Env, store: D1Store, agent: RescueAgent) {
   return { tenant, fetched, started, skipped };
 }
 
+function chatRateConfig(env: Env): ChatRateConfig {
+  const num = (raw: string | undefined, fallback: number) => {
+    const n = Number(raw);
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
+  };
+  return {
+    ...DEFAULT_CHAT_RATE,
+    burstLimit: num(env.CHAT_RATE_BURST, DEFAULT_CHAT_RATE.burstLimit),
+    minuteLimit: num(env.CHAT_RATE_PER_MINUTE, DEFAULT_CHAT_RATE.minuteLimit),
+    ipLimit: num(env.CHAT_IP_RATE_PER_MINUTE, DEFAULT_CHAT_RATE.ipLimit),
+  };
+}
+
 async function tick(env: Env) {
   await setup(env);
+  try {
+    // Drop limiter rows from previous days; user data is never touched here.
+    await env.DB.prepare('DELETE FROM rate_limits WHERE updated_at < ?').bind(Date.now() - 86_400_000).run();
+  } catch {
+    // The limiter table is created on first use; cleanup is best effort.
+  }
   const store = new D1Store(env.DB);
   const agent = newAgent(store, env);
   const minutes = Math.max(1, Number(env.REMINDER_MINUTES || 120) || 120);
@@ -451,6 +477,24 @@ app.post('/api/chat/:token', async (c) => {
   const body = await readJson(c);
   const text = typeof body?.text === 'string' ? body.text.trim() : '';
   if (!text) return c.json({ error: 'Empty message' }, 400);
+  const ip = c.req.header('cf-connecting-ip') || c.req.header('x-real-ip') || 'unknown';
+  const limit = await checkChatRateLimit(d1RateLimitStore(c.env.DB), {
+    conversationId: conv.id,
+    ip,
+    text,
+    now: Date.now(),
+    config: chatRateConfig(c.env),
+  });
+  if (!limit.allowed) {
+    c.header('Retry-After', String(limit.retryAfterSec));
+    return c.json(
+      {
+        error: `Too many messages. Please wait ${limit.retryAfterSec} seconds and try again.`,
+        retry_after: limit.retryAfterSec,
+      },
+      429,
+    );
+  }
   try {
     await serial(conv.id, async () => {
       const agent = newAgent(store, c.env);
@@ -704,6 +748,55 @@ app.post('/api/ops/poll', async (c) => {
     console.error('poll failed', maskForLog(e));
     return c.json({ error: 'Poll failed' }, 500);
   }
+});
+
+// Tenant encryption-key rotation helpers. These routes never return key values.
+async function tenantKeyReport(env: Env, apply: boolean) {
+  const secret = tenantSecret(env);
+  if (!secret) return { error: 'Tenant key encryption is not configured' as const };
+  const previous = tenantPreviousSecrets(env);
+  const rows = await env.DB.prepare('SELECT id, api_key FROM tenants').all();
+  const counts = {
+    total: 0,
+    current: 0,
+    legacyPlaintext: 0,
+    needsPrevious: 0,
+    undecryptable: 0,
+    migrated: 0,
+  };
+  for (const row of rows.results || []) {
+    const r = row as Record<string, unknown>;
+    counts.total++;
+    const dec = await decryptSecretWithFallback(String(r.api_key || ''), secret, previous);
+    if (!dec) {
+      counts.undecryptable++;
+      continue;
+    }
+    if (dec.source === 'current') {
+      counts.current++;
+      continue;
+    }
+    if (dec.source === 'plaintext') counts.legacyPlaintext++;
+    else counts.needsPrevious++;
+    if (apply) {
+      const encrypted = await encryptSecret(dec.value, secret);
+      await env.DB.prepare('UPDATE tenants SET api_key = ? WHERE id = ?').bind(encrypted, String(r.id)).run();
+      counts.migrated++;
+    }
+  }
+  return { ...counts, previous_keys_configured: previous.length };
+}
+
+app.get('/api/ops/tenants/key-status', async (c) => {
+  const report = await tenantKeyReport(c.env, false);
+  if ('error' in report) return c.json({ error: report.error }, 503);
+  return c.json(report);
+});
+
+app.post('/api/ops/tenants/rotate-keys', async (c) => {
+  const report = await tenantKeyReport(c.env, true);
+  if ('error' in report) return c.json({ error: report.error }, 503);
+  return c.json(report, report.undecryptable > 0 ? 409 : 200);
 });
 
 app.post('/api/ops/demo/conversations', async (c) => {

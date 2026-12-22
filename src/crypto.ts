@@ -64,6 +64,31 @@ export async function decryptSecret(stored: string, secret: string): Promise<str
   }
 }
 
+export interface DecryptedSecret {
+  value: string;
+  source: 'current' | 'previous' | 'plaintext';
+}
+
+// Decrypt with the current key first, then any previous keys kept during a rotation.
+// Returns null only when no configured key can read the stored value.
+export async function decryptSecretWithFallback(
+  stored: string,
+  current: string,
+  previous: string[] = [],
+): Promise<DecryptedSecret | null> {
+  const raw = String(stored || '');
+  if (!raw) return null;
+  if (!isEncryptedSecret(raw)) return { value: raw, source: 'plaintext' };
+  const now = await decryptSecret(raw, current);
+  if (now !== null) return { value: now, source: 'current' };
+  for (const old of previous) {
+    if (!old || old === current) continue;
+    const value = await decryptSecret(raw, old);
+    if (value !== null) return { value, source: 'previous' };
+  }
+  return null;
+}
+
 // Compare credentials through fixed-length digests so timing does not leak the value.
 export async function safeEqual(provided: string, expected: string): Promise<boolean> {
   const a = String(provided || '');

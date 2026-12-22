@@ -52,6 +52,13 @@ CREATE TABLE IF NOT EXISTS timeline (
 );
 CREATE INDEX IF NOT EXISTS idx_tl_conv ON timeline (conversation_id, id);
 CREATE INDEX IF NOT EXISTS idx_tl_awb ON timeline (awb, id);
+CREATE TABLE IF NOT EXISTS rate_limits (
+  bucket TEXT PRIMARY KEY,
+  window_start INTEGER NOT NULL,
+  count INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_rate_updated ON rate_limits (updated_at);
 `;
 
 const SCHEMA_STATEMENTS = SCHEMA.split(';').map((s) => s.trim()).filter(Boolean);

@@ -64,6 +64,8 @@ Filters: status, reason, language, brand and free-text search across AWB, brand,
 - Eval hooks (`/api/eval/*`) are off in production and return `404`. Local development enables them with `EVAL_MODE=true`; protected eval environments also set `EVAL_KEY` and send `x-eval-key`.
 - Tenant TMS keys are encrypted at rest in D1 with AES-GCM. Keys are never shown in the console, logs or error responses.
 - The TMS webhook requires `x-webhook-secret` and the cron tick endpoint requires `x-cron-secret`.
+- Customer chat POSTs are rate limited per conversation (6 per 10 seconds, 20 per minute) and per IP (120 per minute) using counters shared in D1. A blocked turn returns `429` with `Retry-After`. STOP bypasses the limiter.
+- Secret rotation: put the old tenant key in `TENANT_KEY_SECRET_PREVIOUS`, check `/api/ops/tenants/key-status`, run `/api/ops/tenants/rotate-keys`, verify the status is clean, then remove the old key.
 - STOP is checked before takeover, and desk send and takeover return `409` on opted-out or closed chats.
 
 ## Scoping trade-offs
